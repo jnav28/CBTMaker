@@ -1,0 +1,146 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>JEE Mock Test Maker</title>
+
+<style>
+:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}*{box-sizing:border-box}
+body{margin:0;background:#eef1fb;color:#17203a;font:15px/1.45 system-ui,sans-serif}
+header{background:linear-gradient(100deg,#101b4d,#2b3f9e 60%,#5b3aa8);color:#fff;padding:11px 16px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;border-bottom:3px solid #ffc53d}
+button,input{font:inherit}button{padding:9px 15px;border:1px solid #aab4d4;border-radius:9px;background:#fff;color:#17203a;font-weight:600;cursor:pointer}button:disabled{opacity:.45}
+.p{background:#2b3f9e;color:#fff}.g{background:#1f7a3d;color:#fff}.m{background:#6b3fa0;color:#fff}.x{background:#c2410c;color:#fff;width:100%;margin-top:14px}
+.box,.main,aside{background:#fff;border:1px solid #d5dbf0;border-radius:14px;padding:16px}.box{max-width:820px;margin:18px auto}
+label.f{display:block;border:2px dashed #aab4d4;border-radius:12px;padding:14px;margin:10px 0}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:12px;padding:12px 12px 90px;align-items:start}
+footer{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:3px solid #ffc53d;padding:9px 12px calc(9px + env(safe-area-inset-bottom,0px));display:flex;gap:8px;flex-wrap:wrap}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}img{max-width:100%;display:block;background:#fff}.zoom img{width:1100px;max-width:none}.scroll{overflow:auto}
+.opts{display:grid;gap:9px;max-width:520px;margin:12px 0}.opts button{text-align:left}.sel{background:#2b3f9e;color:#fff}.ok{background:#1f7a3d;color:#fff}.bad{background:#b3261e;color:#fff}
+.pal{display:grid;grid-template-columns:repeat(auto-fill,minmax(40px,1fr));gap:6px}.pal button{padding:7px 0}.mk{background:#6b3fa0;color:#fff;border-radius:50%}.am{background:#6b3fa0;color:#fff;border-radius:50%;box-shadow:inset 0 -6px #2fbf5a}.cur{outline:3px solid #f0a500}
+table{border-collapse:collapse;width:100%}td,th{border:1px solid #d5dbf0;padding:6px;text-align:right}.code{font-size:34px;font-weight:800;letter-spacing:10px}
+@media(max-width:800px){.wrap{grid-template-columns:1fr;padding:6px 6px 170px}footer button{flex:1 1 30%;font-size:13px;padding:8px 4px}}
+</style></head><body><div id="app"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),esc=s=>String(s??"").replace(/[&<>"']/g,c=>"&#"+c.charCodeAt(0)+";");
+let P=null,S=null,stage="home",code="",tick,msg="",ai=null,draft="",zoom=false,pageView=false,hist=[];
+/* storage */
+const db=()=>new Promise((y,n)=>{const r=indexedDB.open("jee-mock",1);r.onupgradeneeded=()=>r.result.createObjectStore("k");r.onsuccess=()=>y(r.result);r.onerror=n});
+async function put(k,v){try{const d=await db();d.transaction("k","readwrite").objectStore("k").put(v,k)}catch(e){}}
+async function get(k){try{const d=await db();return await new Promise(y=>{const r=d.transaction("k").objectStore("k").get(k);r.onsuccess=()=>y(r.result);r.onerror=()=>y()})}catch(e){}}
+const keep=()=>put("state",S);
+/* PDF reading */
+async function readPdf(file,render){
+ const doc=await pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise,pages=[];
+ for(let n=1;n<=doc.numPages;n++){status(`Reading ${file.name}: page ${n} of ${doc.numPages}`);
+  const pg=await doc.getPage(n),vp=pg.getViewport({scale:2}),items=(await pg.getTextContent()).items.filter(t=>t.str.trim()).map(t=>{const m=pdfjsLib.Util.transform(vp.transform,t.transform),h=Math.hypot(m[2],m[3]);return{s:t.str,x:m[4],w:t.width*2,y:m[5]-h,b:m[5]}});
+  let cv=null;if(render){cv=document.createElement("canvas");cv.width=vp.width;cv.height=vp.height;const c=cv.getContext("2d",{willReadFrequently:true});c.fillStyle="#fff";c.fillRect(0,0,cv.width,cv.height);await pg.render({canvasContext:c,viewport:vp}).promise}
+  pages.push({n,W:vp.width,H:vp.height,items,cv})}
+ return pages}
+function toLines(items){const L=[];for(const t of [...items].sort((a,b)=>a.b-b.b||a.x-b.x)){const l=L[L.length-1];if(l&&Math.abs(l.b-t.b)<7){l.t.push(t);l.y=Math.min(l.y,t.y)}else L.push({b:t.b,y:t.y,t:[t]})}
+ L.forEach(l=>l.s=l.t.sort((a,b)=>a.x-b.x).map(t=>t.s).join(" "));return L}
+function layout(pages){const norm=s=>s.replace(/[\d\s]/g,""),seen={};
+ pages.forEach(p=>{p.lines=toLines(p.items);new Set(p.lines.map(l=>norm(l.s))).forEach(k=>seen[k]=(seen[k]||0)+1)});
+ const rep=l=>norm(l.s).length>5&&seen[norm(l.s)]>=Math.max(3,pages.length*.7),segs=[],lines=[];
+ for(const p of pages){let top=p.H*.025,bot=p.H*.975;for(const l of p.lines)if(rep(l)){if(l.b<p.H*.13)top=Math.max(top,l.b+8);if(l.y>p.H*.87)bot=Math.min(bot,l.y-8)}
+  const body=p.items.filter(t=>t.y>=top&&t.b<=bot),mid=p.W/2,cross=body.filter(t=>t.x<mid-8&&t.x+t.w>mid+8).length,lft=body.filter(t=>t.x<mid).length;
+  const two=body.length>60&&cross<body.length*.02&&lft>body.length*.25&&lft<body.length*.75;
+  for(const [x0,x1] of two?[[0,mid],[mid,p.W]]:[[0,p.W]]){const d=p.cv.getContext("2d").getImageData(x0,0,x1-x0,p.H).data,w=Math.floor(x1-x0),H=Math.floor(p.H),ink=new Uint8Array(H);
+   for(let y=0;y<H;y++)for(let x=0;x<w;x++)if(d[(y*w+x)*4]<130){ink[y]=1;break}
+   const seg={cv:p.cv,x0,w,top:Math.floor(top),bot:Math.floor(bot),ink,page:p.n};
+   for(const l of toLines(body.filter(t=>t.x>=x0&&t.x<x1)))lines.push({...l,seg:segs.length});segs.push(seg)}}
+ return{segs,lines}}
+function cutAbove(g,y){let run=0;for(let r=Math.floor(y)+2;r>Math.max(g.top,y-130);r--){run=g.ink[r]?0:run+1;if(run>=6)return r+3}return Math.max(g.top,Math.floor(y)-12)}
+function crop({segs,lines},a,b){const A=lines[a],B=b==null?null:lines[b],end=B?B.seg:A.seg,parts=[],pages=new Set;
+ for(let i=A.seg;i<=end;i++){const g=segs[i];let y0=i===A.seg?cutAbove(g,A.y):g.top,y1=B&&i===end?cutAbove(g,B.y):g.bot;
+  while(y0<y1&&!g.ink[y0])y0++;while(y1>y0&&!g.ink[y1-1])y1--;if(y1-y0<4)continue;parts.push({g,y0:Math.max(0,y0-8),h:y1-y0+16});pages.add(g.page)}
+ const c=document.createElement("canvas");c.width=Math.max(1,...parts.map(p=>p.g.w));c.height=Math.max(1,parts.reduce((s,p)=>s+p.h,0));
+ const x=c.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,c.width,c.height);let y=0;for(const p of parts){x.drawImage(p.g.cv,p.g.x0,p.y0,p.g.w,p.h,0,y,p.g.w,p.h);y+=p.h}
+ return{img:c.toDataURL("image/png"),pages:[...pages]}}
+/* analysis, all in the browser */
+const num="(\\d(?:\\s?\\d)?)";
+function typeOf(s){return/more than one|multiple correct/i.test(s)?"multi":/numerical|integer/i.test(s)?"numerical":/only one|one options? correct|single|matching|multiple choice/i.test(s)?"single":""}
+function findQuestions(L){
+ const re=new RegExp("^\\s*(?:Q\\s*\\.?\\s*)?"+num+"\\s*[.)](?!\\d)"),skip=l=>L.segs[l.seg].page===1&&L.cover;
+ const C=L.lines.map((l,i)=>{const m=l.s.match(re);return m&&!skip(l)?{i,n:+m[1].replace(/\s/g,""),x:l.t[0].x-L.segs[l.seg].x0}:null}).filter(Boolean);
+ const bins={};C.forEach(c=>{const k=Math.round(c.x/12);bins[k]=(bins[k]||0)+1});const mode=12*+(Object.keys(bins).sort((a,b)=>bins[b]-bins[a])[0]||0);
+ const starts=new Map;let exp=1;for(const c of C.filter(c=>Math.abs(c.x-mode)<=30)){if(c.n===exp||(c.n>exp&&c.n<exp+3&&exp>1)){starts.set(c.i,c.n);exp=c.n+1}else if(c.n===1&&exp>5){starts.set(c.i,1);exp=2}}
+ let subject="Paper",type="";const qs=[],stops=[];
+ L.lines.forEach((l,i)=>{if(skip(l))return;if(starts.has(i))return qs.push({n:starts.get(i),line:i,subject,type});
+  const s=l.s.trim(),flat=s.replace(/(\S) \1(?= |$)/g,"$1").replace(/ /g,""),sub=flat.length<30&&flat.match(/^\W*(physics|chemistry|mathematics|maths)(?=part|section|\W|$)/i),head=sub||/^\W*(section|part)\b|this section contains/i.test(s)||/^\(.*(type|correct).*\)$/i.test(s);
+  if(sub){subject=/^m/i.test(sub[1])?"Mathematics":sub[1][0].toUpperCase()+sub[1].slice(1).toLowerCase();type=""}
+  if(head){stops.push(i);if(/^\W*section/i.test(s))type="";type=typeOf(s)||type}});
+ return{qs,stops}}
+function findAnswers(text,qs){
+ const re=new RegExp("(?:^|\\s)(?:Q\\s*\\.?\\s*)?"+num+"\\s*[.):]\\s*(?:(?:Ans|Answer)\\s*[.:\\-]?\\s*)?(\\(\\s*(?:[A-D](?:\\s*,?\\s*[A-D])*|-?\\d+(?:\\.\\d+)?)\\s*\\)|[A-D](?:\\s*,\\s*[A-D])*(?![A-Za-z])|-?\\d+(?:\\.\\d+)?)(?=\\s*$|\\s+(?:Q\\s*\\.?\\s*)?\\d{1,2}\\s*[.):])","g");
+ const out=qs.map(()=>"");let p=0;for(const line of text.split("\n"))for(const m of line.matchAll(re)){const n=+m[1].replace(/\s/g,"");
+  for(let j=p;j<Math.min(p+6,qs.length);j++)if(qs[j].n===n){out[j]=m[2].replace(/[\s,()]/g,"");p=j+1;break}}
+ return out}
+async function analyse(){const q=$("qf").files[0],a=$("af").files[0];if(!q||!a)return status("Choose both PDFs first.");
+ $("go").disabled=true;try{
+  const qp=await readPdf(q,true);if(qp.reduce((s,p)=>s+p.items.length,0)<50)throw{message:"The question paper has no selectable text. Scanned PDFs aren't supported."};
+  const L=layout(qp);L.cover=/instructions/i.test(qp[0].items.map(t=>t.s).join(" "))&&qp.length>2;
+  const ap=await readPdf(a,false),{qs,stops}=findQuestions(L);if(!qs.length)throw{message:"Couldn't find numbered questions in this paper."};
+  const keys=findAnswers(ap.map(p=>toLines(p.items).map(l=>l.s).join("\n")).join("\n"),qs);
+  const adv=/advanced/i.test(qp.slice(0,2).map(p=>p.items.map(t=>t.s).join(" ")).join(" "))||qs.some(x=>x.type==="multi");
+  status("Cutting out the questions.");const bounds=[...qs.map(x=>x.line),...stops].sort((x,y)=>x-y);
+  P={name:q.name.replace(/\.pdf$/i,""),min:180,adv,mark:{single:adv?[3,1]:[4,1],multi:[4,2],numerical:adv?[4,0]:[4,1]},
+   qs:qs.map((x,i)=>{let k=keys[i],t=x.type||(/^[A-D]{2,}$/.test(k)?"multi":/^[A-D]$/.test(k)?"single":/\([A1]\)/.test(L.lines.slice(x.line,qs[i+1]?.line).map(l=>l.s).join(" "))?"single":"numerical");
+    if(t==="numerical"&&/^[A-D]+$/.test(k))t=k.length>1?"multi":"single";if(t!=="numerical")k=k.replace(/[1-4]/g,d=>"ABCD"[d-1]);return{n:x.n,subject:x.subject,type:t,k,...crop(L,x.line,bounds.find(b=>b>x.line))}}),
+   intro:L.cover?[qp[0].cv.toDataURL()]:[],pages:qp.map(p=>p.cv.toDataURL("image/jpeg",.85))};
+  build();S=null;await put("paper",P);await put("state",null);msg="";stage="ready";render()
+ }catch(e){status(e.message||"Couldn't read that PDF.");const b=$("go");if(b)b.disabled=false}}
+function build(){const keys=[];P.sec=[];for(const q of P.qs){const id=q.subject+"|"+q.type;let j=keys.indexOf(id);if(j<0){j=keys.push(id)-1;const[plus,minus]=P.mark[q.type];P.sec.push({subject:q.subject,type:q.type,plus,minus,partial:q.type==="multi"})}q.s=j}}
+function setQ(i,f,v){P.qs[i][f]=f==="k"?v.toUpperCase().replace(/[\s,()]/g,""):v;build();put("paper",P)}
+function setM(t,j,v){P.mark[t][j]=Math.abs(+v)||0;build();put("paper",P);render()}
+function status(t){msg=t;const e=$("msg");if(e)e.textContent=t}
+/* scoring */
+const Q=i=>P.qs[i],C=i=>P.sec[Q(i).s],subj=i=>C(i).subject;
+function score(i,a){const k=Q(i).k,c=C(i),P4=+c.plus||4,N=Math.abs(+c.minus||0);
+ if(k==="*")return{m:P4,s:"Bonus"};if(!k)return{m:0,s:"No key"};if(a==="")return{m:0,s:"Unattempted"};
+ const alt=k.split("|");let ok;
+ if(c.type==="numerical")ok=alt.some(v=>{const[l,h]=v.split("~").map(Number);return h===undefined?Math.abs(+a-l)<1e-9:+a>=l&&+a<=h});
+ else if(c.type==="multi"){const t=alt[0];if([...a].some(x=>!t.includes(x)))return{m:-N,s:"Incorrect"};if(a.length<t.length)return{m:c.partial?a.length:0,s:"Partial"};ok=true}
+ else ok=alt.includes(a);
+ return ok?{m:P4,s:"Correct"}:{m:-N,s:"Incorrect"}}
+function results(){const used={};return P.qs.map((q,i)=>{const c=C(i),a=S.a[i];if(a!==""&&c.limit){used[q.s]=(used[q.s]||0)+1;if(used[q.s]>c.limit)return{m:0,s:"Over limit"}}return score(i,a)})}
+const max=(a,b)=>{const u={};let t=0;for(let i=a;i<b;i++){const c=C(i),s=Q(i).s;u[s]=(u[s]||0)+1;if(Q(i).k&&(!c.limit||u[s]<=c.limit))t+=+c.plus||4}return t};
+function table(){const R=results(),names=["Overall",...new Set(P.qs.map((_,i)=>subj(i)))];
+ const rows=names.map((n,j)=>{const I=P.qs.map((_,i)=>i).filter(i=>!j||subj(i)===n),r=I.map(i=>R[i]),att=I.filter(i=>S.a[i]!=="").length,c=I.filter(i=>R[i].s==="Correct"&&S.a[i]!=="").length;
+  const sum=f=>r.reduce((s,x)=>s+f(x.m),0);return[n,sum(m=>m),j?I.reduce((s,i)=>s+(Q(i).k?+C(i).plus||4:0),0):max(0,P.qs.length),att,I.length-att,att?Math.round(100*c/att)+"%":"–",sum(m=>Math.max(m,0)),sum(m=>Math.max(-m,0))]});
+ return`<div class="scroll"><table><tr><th>Subject</th><th>Score</th><th>Out of</th><th>Attempted</th><th>Unattempted</th><th>Accuracy</th><th>Positive</th><th>Lost</th></tr>${rows.map(r=>`<tr>${r.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</table></div>`}
+/* flow */
+const hms=ms=>[ms/36e5,ms/6e4%60,ms/1e3%60].map(v=>String(Math.floor(v)).padStart(2,"0")).join(":");
+const left=()=>Math.max(0,S.end-Date.now());
+function newCode(){P.min=Math.max(1,+$("min").value||P.min);code=String(crypto.getRandomValues(new Uint32Array(1))[0]%10000).padStart(4,"0");stage="code";render()}
+function check(){if($("code").value!==code)return status("That code doesn't match.");msg="";stage="intro";render()}
+function begin(){const z=()=>P.qs.map(()=>"");S={a:z(),mk:z(),seen:z(),q:0,start:Date.now(),end:Date.now()+P.min*6e4,done:0};stage="exam";run();go(0)}
+function run(){clearInterval(tick);tick=setInterval(()=>{if(stage!=="exam")return;if(!left())return finish();if($("t"))$("t").textContent=hms(left())},500)}
+function go(i){S.q=i;S.seen[i]=1;draft=S.a[i];zoom=pageView=false;keep();render();scrollTo(0,0)}
+const next=()=>go((S.q+1)%P.qs.length);
+function save(mk){S.a[S.q]=draft;S.mk[S.q]=mk;next()}
+function clearR(){draft=S.a[S.q]="";S.mk[S.q]="";keep();render()}
+function pick(x){draft=C(S.q).type==="multi"?(draft.includes(x)?draft.replace(x,""):[...draft+x].sort().join("")):x;render()}
+function finish(){clearInterval(tick);S.done=Math.min(Date.now(),S.end);stage="report";keep();
+ hist=[{name:P.name,at:new Date().toLocaleString(),score:results().reduce((s,r)=>s+r.m,0),max:max(0,P.qs.length)},...hist].slice(0,30);put("history",hist);render()}
+function submit(btn){if(btn.dataset.sure)return finish();btn.dataset.sure=1;btn.textContent="Press again to submit"}
+async function resume(){S=await get("state");if(!S){stage="ready";return render()}stage=S.done?"report":"exam";if(!S.done){run();go(S.q)}else render()}
+/* views */
+function render(){const A=$("app"),head=r=>`<header><b>${esc(P&&stage!=="home"?P.name:"JEE Mock Test Maker")}</b>${r||""}</header>`;
+ if(stage==="home"){A.innerHTML=head()+`<div class="box"><h2>Make a test from your paper</h2><label class="f">Question paper (PDF)<br><input type="file" id="qf" accept="application/pdf"></label><label class="f">Solutions or answer key (PDF)<br><input type="file" id="af" accept="application/pdf"></label><button class="p" id="go" onclick="analyse()">Read paper and continue</button><p id="msg" role="status">${esc(msg)}</p>${P?`<button onclick="resume()">Open last paper: ${esc(P.name)}</button>`:""}${hist.length?`<h3>Past attempts</h3>${hist.map(h=>`<p>${esc(h.at)}: ${esc(h.name)}, <b>${esc(h.score)} / ${esc(h.max)}</b></p>`).join("")}`:""}</div>`;return}
+ const home=`<button onclick="stage='home';msg='';render()">Home</button>`;
+ if(stage==="ready"){const nokey=P.qs.filter(q=>!q.k).length;A.innerHTML=head(home)+`<div class="box"><h2>Check the pattern</h2><p>${P.qs.length} questions found, ${max(0,P.qs.length)} marks with answers. ${nokey?`<b>${nokey} have no answer yet.</b> Fill them in below or they won't be scored.`:""}</p>
+ <table><tr><th>Type</th><th>Marks if correct</th><th>Marks lost if wrong</th></tr>${["single","multi","numerical"].map(t=>`<tr><td>${t}</td>${[0,1].map(j=>`<td><input type="number" min="0" value="${P.mark[t][j]}" style="width:70px" onchange="setM('${t}',${j},this.value)"></td>`).join("")}</tr>`).join("")}</table>
+ <details><summary>Check or fix question types and answers (this shows the answers)</summary>${P.qs.map((q,i)=>`<p>${i+1}. ${esc(q.subject)} <select onchange="setQ(${i},'type',this.value)">${["single","multi","numerical"].map(t=>`<option ${t===q.type?"selected":""}>${t}</option>`).join("")}</select> <input aria-label="Answer ${i+1}" value="${esc(q.k)}" style="width:110px" onchange="setQ(${i},'k',this.value)"></p>`).join("")}</details>
+ <p>Minutes: <input id="min" type="number" min="1" value="${P.min}" style="width:90px"></p><button class="p" onclick="newCode()">Start</button></div>`;return}
+ if(stage==="code"){A.innerHTML=head(home)+`<div class="box"><p>Your code for this attempt</p><p class="code">${code}</p><input id="code" inputmode="numeric" maxlength="4" placeholder="Enter code" onkeydown="if(event.key==='Enter')check()"> <button class="p" onclick="check()">Enter</button><p id="msg">${esc(msg)}</p></div>`;return}
+ if(stage==="intro"){A.innerHTML=head()+`<div class="box">${P.intro.map(s=>`<img src="${s}" alt="Instructions page">`).join("")}<p>Answers are saved with Save &amp; Next or Mark for Review &amp; Next. The ${P.min}-minute timer starts when you continue.</p><button class="p" onclick="begin()">Continue to Examination</button></div>`;return}
+ if(stage==="report"){A.innerHTML=head(home)+`<div class="box"><h2>Result</h2><p>Time taken: ${hms(S.done-S.start)}</p>${table()}<div class="bar"><button class="p" onclick="stage='review';go(0)">Review All Questions</button><button onclick="stage='ready';render()">Attempt again</button></div></div>`;return}
+ const rev=stage==="review",i=S.q,q=Q(i),c=C(i),a=rev?S.a[i]:draft,R=rev&&results();
+ const opts=c.type==="numerical"?(rev?"":`<p>Your answer: <input inputmode="decimal" value="${esc(a)}" oninput="draft=this.value=this.value.replace(/[^0-9.\\-]/g,'')"></p>`):`<div class="opts">${[..."ABCD"].map((x,j)=>`<button class="${rev?(q.k.includes(x)?"ok":a.includes(x)?"bad":""):a.includes(x)?"sel":""}" ${rev?"disabled":`onclick="pick('${x}')"`}>${j+1}. ${x}${rev&&a.includes(x)?" (your answer)":""}</button>`).join("")}</div>`;
+ const pal=P.qs.map((_,j)=>j).filter(j=>subj(j)===subj(i)).map(j=>`<button class="${rev?{Correct:"ok",Bonus:"ok",Incorrect:"bad",Partial:"sel"}[R[j].s]||"":S.mk[j]?(S.a[j]?"am":"mk"):S.a[j]?"ok":S.seen[j]?"bad":""} ${j===i?"cur":""}" onclick="go(${j})">${j+1}</button>`).join("");
+ A.innerHTML=head(rev?`<button onclick="stage='report';render()">Back to result</button>`:`<b>Time left <span id="t">${hms(left())}</span></b>`)+`<div class="wrap"><div class="main"><div class="bar">${[...new Set(P.qs.map((_,j)=>subj(j)))].map(n=>`<button class="${n===subj(i)?"p":""}" onclick="go(${P.qs.findIndex((_,j)=>subj(j)===n)})">${esc(n)}</button>`).join("")}</div>
+ <h3>Question ${i+1} (${esc(c.type)}, +${esc(c.plus)} / −${esc(Math.abs(c.minus))})</h3><div class="scroll ${zoom?"zoom":""}"><img src="${q.img}" alt="Question ${i+1}" onclick="zoom=!zoom;render()"></div>
+ <button onclick="pageView=!pageView;render()">${pageView?"Hide":"Show"} full original page</button>${pageView?q.pages.map(n=>`<img src="${P.pages[n-1]}" alt="Page ${n}">`).join(""):""}${opts}
+ ${rev?`<p>Your answer: <b>${esc(a||"Not answered")}</b><br>Correct answer: <b>${esc(q.k==="*"?"Bonus":q.k||"Not in key")}</b><br>Marks: <b>${R[i].m}</b><br>Status: <b>${R[i].s}</b></p>`:""}</div>
+ <aside><p>${rev?"Green correct, red wrong, blue partial":"Green answered, red not answered, purple marked for review"}</p><div class="pal">${pal}</div>${rev?"":`<button class="x" onclick="submit(this)">Submit Examination</button>`}</aside></div>
+ <footer><button ${i?"":"disabled"} onclick="go(${i-1})">Previous</button>${rev?"":`<button class="g" onclick="save('')">Save &amp; Next</button><button class="m" onclick="save(1)">Mark for Review &amp; Next</button><button onclick="clearR()">Clear Response</button>`}<button ${i<P.qs.length-1?"":"disabled"} onclick="go(${i+1})">Next</button></footer>`}
+(async()=>{render();P=await get("paper")||null;hist=await get("history")||[];if(stage==="home")render()})();
+</script></body></html>
